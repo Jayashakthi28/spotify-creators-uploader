@@ -24,6 +24,13 @@ Runner = Callable[..., subprocess.CompletedProcess[str]]
 
 _ALLOWED_FPS = (24.0, 25.0, 30.0, 50.0, 60.0)
 _MIN_AUDIO_KBPS = 128
+# Spotify: "50ms or less difference between first frame and time 0".
+_MAX_VIDEO_START_S = 0.05
+_AUDIO_RATE = 48000
+# The native AAC encoder starts every stream with this many samples of encoder delay.
+# An MP4 hides them behind an edit list, which Spotify rejects, so they are dropped
+# from the input instead and the file plays in sync without one.
+_AAC_PRIMING_SAMPLES = 1024
 _BT601_TAGS = frozenset({"smpte170m", "bt470bg"})
 _CHUNK_BYTES = 8 << 20
 
@@ -44,6 +51,7 @@ class MediaInfo:
     audio_kbps: int | None
     duration_s: float
     edit_lists: int
+    video_start_s: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -52,6 +60,7 @@ class MediaInfo:
             "audio": f"{self.audio_codec} {self.audio_channels}ch {self.audio_kbps}kbps",
             "duration_s": round(self.duration_s, 1),
             "edit_lists": self.edit_lists,
+            "video_start_s": round(self.video_start_s, 3),
         }
 
 
@@ -107,6 +116,7 @@ def probe_media(path: Path, *, ffprobe: str = "ffprobe", run: Runner = subproces
         audio_kbps=int(bit_rate) // 1000 if bit_rate else None,
         duration_s=float(data.get("format", {}).get("duration", 0.0)),
         edit_lists=count_edit_lists(path),
+        video_start_s=_parse_seconds(video.get("start_time")),
     )
 
 
@@ -114,6 +124,13 @@ def _parse_fps(value: object) -> float:
     try:
         return float(Fraction(str(value)))
     except (ValueError, ZeroDivisionError):
+        return 0.0
+
+
+def _parse_seconds(value: object) -> float:
+    try:
+        return float(str(value))
+    except ValueError:
         return 0.0
 
 
@@ -141,13 +158,24 @@ def spec_issues(info: MediaInfo) -> list[str]:
             issues.append(f"audio bitrate {info.audio_kbps} kbps is below {_MIN_AUDIO_KBPS}")
     if info.edit_lists:
         issues.append(f"{info.edit_lists} MP4 edit-list atom(s); edit lists are unsupported")
+    if abs(info.video_start_s) > _MAX_VIDEO_START_S:
+        issues.append(
+            f"the first video frame is at {info.video_start_s:.3f} s; "
+            "it must be within 50 ms of time 0"
+        )
     return issues
 
 
 def build_ffmpeg_command(
     src: Path, dst: Path, info: MediaInfo, *, ffmpeg: str = "ffmpeg"
 ) -> list[str]:
-    """The re-encode: matrix-correct Rec.709, stereo AAC, no edit lists, faststart."""
+    """The re-encode: matrix-correct Rec.709, stereo AAC, no edit lists, faststart.
+
+    Without an edit list two things need care. ``negative_cts_offsets`` keeps the first
+    video frame at time zero (libx264's B-frame delay would otherwise start it 83 ms
+    late), and the audio is resampled and its encoder-priming samples dropped before
+    encoding, so it does not play 21 ms late.
+    """
     matrix = "bt601" if info.color_space in _BT601_TAGS else "bt709"
     # ffmpeg now reads colour tags from the frames, not the encoder flags, so the
     # tags are set on the frames too; otherwise the primaries come out untagged.
@@ -195,18 +223,18 @@ def build_ffmpeg_command(
         "bt709",
         "-color_range",
         "tv",
+        "-af",
+        f"aresample={_AUDIO_RATE},atrim=start_sample={_AAC_PRIMING_SAMPLES},asetpts=PTS-STARTPTS",
         "-c:a",
         "aac",
         "-b:a",
         "192k",
         "-ac",
         "2",
-        "-ar",
-        "48000",
         "-use_editlist",
         "0",
         "-movflags",
-        "+faststart",
+        "+faststart+negative_cts_offsets",
         "-map_metadata",
         "-1",
         "-fflags",

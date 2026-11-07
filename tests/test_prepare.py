@@ -50,6 +50,7 @@ def _probe_payload(info: MediaInfo) -> dict[str, Any]:
                 "color_space": info.color_space,
                 "color_primaries": info.color_primaries,
                 "color_transfer": info.color_transfer,
+                "start_time": f"{info.video_start_s:.6f}",
             },
             {
                 "codec_type": "audio",
@@ -83,11 +84,17 @@ def test_compliant_media_has_no_issues() -> None:
         ({"audio_kbps": 96}, "bitrate"),
         ({"audio_codec": None, "audio_channels": 0}, "no audio"),
         ({"edit_lists": 2}, "edit-list"),
+        ({"video_start_s": 0.083}, "within 50 ms"),
+        ({"video_start_s": -0.083}, "within 50 ms"),
     ],
 )
 def test_each_spec_violation_is_reported(change: dict[str, Any], fragment: str) -> None:
     issues = spec_issues(replace(GOOD, **change))
     assert any(fragment in issue for issue in issues), issues
+
+
+def test_a_first_frame_within_50_ms_of_zero_is_fine() -> None:
+    assert spec_issues(replace(GOOD, video_start_s=0.05)) == []
 
 
 def test_the_composed_pipeline_video_fails_exactly_where_the_research_said() -> None:
@@ -143,7 +150,12 @@ def test_command_follows_the_spec() -> None:
 
     assert command[-1] == "out.mp4"
     assert value("-use_editlist") == "0"
-    assert value("-movflags") == "+faststart"
+    # Without an edit list the first frame stays at 0 only with negative CTS offsets.
+    assert value("-movflags") == "+faststart+negative_cts_offsets"
+    audio_filter = value("-af")
+    assert audio_filter.startswith("aresample=48000,")  # trim at the OUTPUT rate
+    assert "atrim=start_sample=1024" in audio_filter  # the AAC encoder's priming samples
+    assert "-ar" not in command
     assert value("-ac") == "2"
     assert value("-b:a") == "192k"
     assert value("-g") == "25"
@@ -161,6 +173,7 @@ def test_probe_media_parses_ffprobe_json(tmp_path: Path) -> None:
 
     info = probe_media(path, run=run)
 
+    assert info.video_start_s == 0.0
     assert info.audio_channels == 1
     assert info.audio_kbps == 192
     assert info.height == 1080
@@ -282,6 +295,8 @@ def test_real_ffmpeg_turns_a_composed_style_video_into_a_compliant_one(tmp_path:
     assert spec_issues(info) == []
     assert count_edit_lists(dst) == 0
     assert info.audio_channels == 2
+    # libx264 delays the first frame by its B-frames; the output must still start at 0.
+    assert abs(info.video_start_s) <= 0.05
 
 
 def _cli_json(capsys: pytest.CaptureFixture[str]) -> dict[str, Any]:

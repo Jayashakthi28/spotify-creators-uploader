@@ -6,6 +6,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- `prepare` no longer starts the video late. Without an MP4 edit list, libx264's
+  B-frame delay put the first frame at 0.083 s, outside Spotify's 50 ms rule; the
+  container now uses `+negative_cts_offsets`.
+- `prepare` drops the AAC encoder's 1024 priming samples (after resampling to
+  48 kHz) so the audio plays in sync without an edit list.
+
+### Added
+
+- `spec_issues` checks that the first video frame is within 50 ms of time 0, and
+  `MediaInfo` gains `video_start_s` (default `0.0`, so existing callers still work).
+
 ## [0.1.0] - 2026-11-07
 
 Initial public release.
