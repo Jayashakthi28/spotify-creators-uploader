@@ -6,6 +6,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-07
+
+### Fixed
+
+- The Review step gets a 180 s budget of its own, never below the configured
+  `step_timeout_s` (30 s by default). Spotify mounts Review only after it has
+  saved the details and the thumbnail: about 20 s for the small local test video
+  but more than 30 s for a 101 MB / 11-minute episode (2026-12-07), so fresh
+  uploads and resumes both failed with `next step failed: none of [...]
+  became visible within 30s`. The wait after Next and the Publish click now use
+  the longer budget; every other step keeps `step_timeout_s`.
+
 ## [0.1.2] - 2026-12-06
 
 ### Fixed

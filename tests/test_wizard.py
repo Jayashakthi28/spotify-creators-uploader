@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import struct
 import time
 import zlib
@@ -12,7 +13,7 @@ import pytest
 from playwright.async_api import Page
 
 from fake_spotify import SHOW_ID, FakeBehavior, FakeSpotify
-from spotify_uploader import wizard
+from spotify_uploader import selectors, wizard
 from spotify_uploader.errors import AuthExpiredError, ShowSetupError, UploadError
 from spotify_uploader.models import EpisodeRequest, ProgressCallback
 from spotify_uploader.wizard import EpisodeWizard, WizardResult
@@ -147,9 +148,62 @@ async def test_slow_review_step_still_selects_publish_now(
     assert len(_published_events(fake)) == 1
 
 
-async def test_review_step_with_neither_radio_nor_publish_fails_the_next_step(
-    page_factory, video_file: Path
+def test_review_timeout_is_never_below_the_step_timeout() -> None:
+    assert wizard._review_timeout(1.0) == wizard._REVIEW_TIMEOUT_S
+    assert wizard._review_timeout(600.0) == 600.0
+
+
+async def test_a_45_second_review_mount_still_publishes(
+    page_factory, video_file: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A 101 MB episode's Review mounted >30 s after Next on 2026-12-07.
+
+    The page clock is faked and advanced by a ticker, so the fake site really
+    schedules its Review mount 45 s after Next while the test finishes in about a
+    second. The step timeout is 0.5 s, so only the Review step's own budget can
+    carry the wait; the spy also records which budget each wait received.
+    """
+    step_timeout_s = 0.5
+    seen: list[tuple[tuple[str, ...], float]] = []
+    original = wizard.first_visible
+
+    async def spy(page: Page, candidates: Any, timeout_s: float) -> Any:
+        seen.append((tuple(candidates), timeout_s))
+        return await original(page, candidates, timeout_s)
+
+    monkeypatch.setattr(wizard, "first_visible", spy)
+    page, fake = await page_factory(FakeBehavior(review_delay_ms=45_000))
+    await page.clock.install()
+
+    task = asyncio.create_task(_run(page, _request(video_file), step_timeout_s=step_timeout_s))
+    while not task.done():
+        try:
+            await page.clock.fast_forward(500)
+        except Exception:  # the page may navigate while the clock is advanced
+            break
+        await asyncio.sleep(0.01)
+    result = await task
+
+    assert result.episode_id is not None
+    publish_waits = [
+        timeout for candidates, timeout in seen if candidates == tuple(selectors.PUBLISH_BUTTON)
+    ]
+    assert len(publish_waits) == 2  # the mount wait after Next, then the click
+    assert all(timeout == wizard._review_timeout(step_timeout_s) for timeout in publish_waits)
+    assert publish_waits[0] > step_timeout_s
+    other_waits = [
+        timeout for candidates, timeout in seen if candidates != tuple(selectors.PUBLISH_BUTTON)
+    ]
+    assert other_waits and all(timeout == step_timeout_s for timeout in other_waits)
+    assert len(_published_events(fake)) == 1
+
+
+async def test_review_step_with_neither_radio_nor_publish_fails_the_next_step(
+    page_factory, video_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The Review step's own budget is 180 s; shrink it so the missing Publish
+    # button still fails quickly instead of stalling the suite for three minutes.
+    monkeypatch.setattr(wizard, "_REVIEW_TIMEOUT_S", 1.0)
     page, fake = await page_factory(
         FakeBehavior(publish_date_step=False, show_publish_button=False)
     )

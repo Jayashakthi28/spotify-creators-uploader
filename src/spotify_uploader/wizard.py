@@ -37,6 +37,16 @@ _PUBLISH_NOW_PROBE_S = 5.0
 #: How long to look for the "Delete thumbnail?" dialog before assuming the page
 #: deleted the custom image without asking.
 _DELETE_CONFIRM_PROBE_S = 5.0
+#: Budget for the Review step after Next. Spotify only mounts Review once it has
+#: saved the details and the thumbnail: about 20 s for a small test video but over
+#: 30 s for a 101 MB / 11-minute episode (2026-12-07), which the 30 s step timeout
+#: could not cover. Never lower than the configured step timeout.
+_REVIEW_TIMEOUT_S = 180.0
+
+
+def _review_timeout(step_timeout_s: float) -> float:
+    """The Review step's own budget, never below the configured step timeout."""
+    return max(_REVIEW_TIMEOUT_S, step_timeout_s)
 
 
 class _SelectorNotFound(Exception):
@@ -493,11 +503,15 @@ class EpisodeWizard:
         details form and the thumbnail have been saved, which took about 20 s on a
         live 2026-12-06 run; a short probe straight after Next therefore missed
         radios that were about to appear, and Publish was clicked with no date
-        selected. Once the Publish button is on screen, a short probe decides
-        whether the legacy radios exist. A miss on the button is a real failure,
-        and letting :func:`first_visible` raise keeps the error step-tagged.
+        selected. The mount can take longer than one step timeout on a large
+        episode, so it gets :data:`_REVIEW_TIMEOUT_S`. Once the Publish button is
+        on screen, a short probe decides whether the legacy radios exist. A miss on
+        the button is a real failure, and letting :func:`first_visible` raise keeps
+        the error step-tagged.
         """
-        await first_visible(self._page, selectors.PUBLISH_BUTTON, self._step_timeout_s)
+        await first_visible(
+            self._page, selectors.PUBLISH_BUTTON, _review_timeout(self._step_timeout_s)
+        )
         try:
             await first_attached(self._page, selectors.PUBLISH_NOW_RADIO, _PUBLISH_NOW_PROBE_S)
         except _SelectorNotFound:
@@ -538,9 +552,13 @@ class EpisodeWizard:
 
         The episode editor's ``/details`` page swaps its primary button for
         "Schedule" when the schedule choice is active; the wizard always selects
-        "Now" first, so ``PUBLISH_BUTTON`` is the button that is offered.
+        "Now" first, so ``PUBLISH_BUTTON`` is the button that is offered. The
+        button may still be mounting on a slow Review step, so it waits with the
+        longer Review budget rather than the step timeout.
         """
-        button = await first_visible(self._page, selectors.PUBLISH_BUTTON, self._step_timeout_s)
+        button = await first_visible(
+            self._page, selectors.PUBLISH_BUTTON, _review_timeout(self._step_timeout_s)
+        )
         await button.click()
 
     async def _wait_for_publish_outcome(self) -> None:
