@@ -60,6 +60,9 @@ class FakeBehavior:
     #: False renders the Review step without its Publish button (and without radios
     #: when combined with ``publish_date_step=False``).
     show_publish_button: bool = True
+    #: Delay mounting the Review step after Next, as Spotify does while it saves the
+    #: details; the radios and the Publish button appear together at the end.
+    review_delay_ms: int = 0
 
 
 @dataclass(slots=True)
@@ -188,6 +191,7 @@ def _wizard_page(fake: FakeSpotify, show_id: str, resumed_episode: str | None) -
             "consentOverlay": behavior.consent_overlay,
             "thumbnailFails": behavior.thumbnail_fails,
             "publishDateStep": behavior.publish_date_step,
+            "reviewDelayMs": behavior.review_delay_ms,
         }
     )
     return (
@@ -393,6 +397,8 @@ const fileInput = document.getElementById("uploadAreaInput");
 const statusBox = document.getElementById("uploadStatus");
 const details = document.getElementById("details");
 const review = document.getElementById("review");
+const reviewMarkup = review ? review.innerHTML : "";
+if (review && CONFIG.reviewDelayMs > 0) review.innerHTML = "";
 const editor = document.getElementById("description-editor");
 const nextButton = document.getElementById("next");
 const explicitToggle = document.getElementById("explicit-toggle");
@@ -453,7 +459,7 @@ function showCustomThumbnail(name, src) {
   remove.type = "button";
   remove.setAttribute("aria-label", "Delete");
   remove.textContent = "Delete";
-  remove.addEventListener("click", deleteCustomThumbnail);
+  remove.addEventListener("click", confirmDeleteThumbnail);
   wrapper.appendChild(radio);
   wrapper.appendChild(remove);
   thumbnailList.insertBefore(wrapper, thumbnailList.firstChild);
@@ -462,6 +468,28 @@ function showCustomThumbnail(name, src) {
   }
   customThumbnailName = name;
   image.src = src;
+}
+
+function confirmDeleteThumbnail() {
+  if (document.getElementById("delete-thumbnail-dialog")) return;
+  const overlay = document.createElement("div");
+  overlay.setAttribute("role", "presentation");
+  const dialog = document.createElement("div");
+  dialog.id = "delete-thumbnail-dialog";
+  dialog.setAttribute("role", "dialog");
+  dialog.innerHTML = "<h1>Delete thumbnail?</h1>" +
+    "<p>The image you uploaded will be deleted.</p>" +
+    "<button type='button'>Cancel</button>";
+  const confirm = document.createElement("button");
+  confirm.type = "button";
+  confirm.textContent = "Delete";
+  confirm.addEventListener("click", function () {
+    overlay.remove();
+    deleteCustomThumbnail();
+  });
+  dialog.appendChild(confirm);
+  overlay.appendChild(dialog);
+  document.body.appendChild(overlay);
 }
 
 function deleteCustomThumbnail() {
@@ -479,7 +507,7 @@ function deleteCustomThumbnail() {
 }
 
 const initialDelete = document.querySelector("#thumbnail-list button[aria-label='Delete']");
-if (initialDelete) initialDelete.addEventListener("click", deleteCustomThumbnail);
+if (initialDelete) initialDelete.addEventListener("click", confirmDeleteThumbnail);
 bindThumbnailInput();
 
 function report(payload) {
@@ -568,48 +596,61 @@ if (explicitToggle) {
   });
 }
 
-const publishNow = document.getElementById("publish-date-now");
-const publishButton = document.getElementById("publish");
-if (publishNow) {
-  publishNow.addEventListener("change", function () {
-    publishButton.disabled = !publishNow.checked;
-    if (publishNow.checked) report({type: "publish_now_selected"});
+function bindReviewControls() {
+  const publishNow = document.getElementById("publish-date-now");
+  const publishButton = document.getElementById("publish");
+  if (publishNow && publishButton) {
+    publishNow.addEventListener("change", function () {
+      publishButton.disabled = !publishNow.checked;
+      if (publishNow.checked) report({type: "publish_now_selected"});
+    });
+  }
+  if (publishButton) publishButton.addEventListener("click", async function () {
+    report({type: "publish_clicked"});
+    if (CONFIG.setupRequired) {
+      const dialog = document.createElement("div");
+      dialog.setAttribute("role", "dialog");
+      dialog.innerHTML = "<h3>Finish setting up to publish</h3>" +
+        "<p>You have tasks to complete before publishing your first episode.</p>";
+      document.body.appendChild(dialog);
+      report({type: "setup_required"});
+      return;
+    }
+    if (CONFIG.rejectPublish) {
+      report({type: "publish_rejected"});
+      return;
+    }
+    await report({
+      type: "published",
+      title: document.getElementById("title-input").value,
+      description: editor.innerText,
+      explicit: explicitToggle ? explicitToggle.checked : null,
+      filename: filename,
+      episode_id: episodeId,
+      processing: CONFIG.processing,
+      thumbnail: customThumbnailName,
+      thumbnail_kind: customThumbnailName ? "custom" : "auto",
+    });
+    location.assign("/pod/show/" + CONFIG.showId + "/episodes");
   });
 }
+bindReviewControls();
 
 nextButton.addEventListener("click", function () {
   report({type: "next_clicked", preview_ready: statusBox.textContent === "Preview ready!"});
   details.style.display = "none";
-  review.style.display = "block";
-});
-
-if (publishButton) publishButton.addEventListener("click", async function () {
-  report({type: "publish_clicked"});
-  if (CONFIG.setupRequired) {
-    const dialog = document.createElement("div");
-    dialog.setAttribute("role", "dialog");
-    dialog.innerHTML = "<h3>Finish setting up to publish</h3>" +
-      "<p>You have tasks to complete before publishing your first episode.</p>";
-    document.body.appendChild(dialog);
-    report({type: "setup_required"});
-    return;
+  const reveal = function () {
+    if (CONFIG.reviewDelayMs > 0) {
+      review.innerHTML = reviewMarkup;
+      bindReviewControls();
+    }
+    review.style.display = "block";
+  };
+  if (CONFIG.reviewDelayMs > 0) {
+    setTimeout(reveal, CONFIG.reviewDelayMs);
+  } else {
+    reveal();
   }
-  if (CONFIG.rejectPublish) {
-    report({type: "publish_rejected"});
-    return;
-  }
-  await report({
-    type: "published",
-    title: document.getElementById("title-input").value,
-    description: editor.innerText,
-    explicit: explicitToggle ? explicitToggle.checked : null,
-    filename: filename,
-    episode_id: episodeId,
-    processing: CONFIG.processing,
-    thumbnail: customThumbnailName,
-    thumbnail_kind: customThumbnailName ? "custom" : "auto",
-  });
-  location.assign("/pod/show/" + CONFIG.showId + "/episodes");
 });
 """
 

@@ -12,6 +12,7 @@ import pytest
 from playwright.async_api import Page
 
 from fake_spotify import SHOW_ID, FakeBehavior, FakeSpotify
+from spotify_uploader import wizard
 from spotify_uploader.errors import AuthExpiredError, ShowSetupError, UploadError
 from spotify_uploader.models import EpisodeRequest, ProgressCallback
 from spotify_uploader.wizard import EpisodeWizard, WizardResult
@@ -123,6 +124,26 @@ async def test_new_review_step_without_a_publish_date_choice_publishes_once(
     assert "publish_now_selected" not in types
     assert "wizard publishes now by default" in details
     assert types.count("publish_clicked") == 1
+    assert len(_published_events(fake)) == 1
+
+
+async def test_slow_review_step_still_selects_publish_now(
+    page_factory, video_file: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Probe for the radios only once the Review step has actually mounted.
+
+    A live run on 2026-12-06 took about 20 s to show Review while Spotify saved
+    the details. A probe straight after Next missed radios that were about to
+    appear, so Publish was clicked with no date selected and the page stayed on
+    Review with "Required".
+    """
+    monkeypatch.setattr(wizard, "_PUBLISH_NOW_PROBE_S", 0.15)
+    page, fake = await page_factory(FakeBehavior(review_delay_ms=400))
+    await _run(page, _request(video_file))
+
+    types = [event["type"] for event in fake.events]
+    assert "publish_now_selected" in types
+    assert types.index("publish_now_selected") < types.index("publish_clicked")
     assert len(_published_events(fake)) == 1
 
 

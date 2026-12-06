@@ -6,6 +6,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-06
+
+### Fixed
+
+- The wizard waits for the Review step to mount before probing for the legacy
+  Now/Schedule radios. Spotify shows Review only after it saves the details and
+  the custom thumbnail (about 20 s on a live 2026-12-06 run), so the 5 s probe
+  straight after Next declared "publishes now by default" and clicked Publish
+  with no publish date selected; the wizard stayed on Review with "Required" and
+  the upload timed out. The probe now runs once the Publish button is visible.
+- Resuming a draft that already has a custom thumbnail confirms Spotify's
+  "Delete thumbnail?" dialog before re-uploading. The upload tile only returns
+  after that confirmation, so the thumbnail step used to time out on resume.
+
 ## [0.1.1] - 2026-12-06
 
 ### Fixed

@@ -85,6 +85,12 @@ DESCRIPTION_EDITOR = (
 THUMBNAIL_LIST = ("#thumbnail-list",)
 THUMBNAIL_INPUT = ("#thumbnail-list input[type=file]",)
 THUMBNAIL_DELETE = ("#thumbnail-list button[aria-label='Delete']",)
+#: Removing a custom thumbnail opens a confirmation dialog; the tile only comes
+#: back after its Delete button is pressed.
+THUMBNAIL_DELETE_CONFIRM = (
+    "#delete-thumbnail-dialog button:has-text('Delete')",
+    "role=dialog >> role=button[name=/^delete$/i]",
+)
 THUMBNAIL_SELECTED_IMAGE = ("#thumbnail-list [role=radio][aria-checked='true'] img",)
 NEXT_BUTTON = ("role=button[name=/^next$/i]", "button:has-text('Next')")
 #: The label comes first: the radio input itself is visually hidden and flaky to click.

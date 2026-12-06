@@ -34,6 +34,9 @@ _WAIT_MARGIN_MS = 500
 #: step has none. Spotify removed them from the wizard in December 2026; the new
 #: review step publishes now by default and only offers a Publish button.
 _PUBLISH_NOW_PROBE_S = 5.0
+#: How long to look for the "Delete thumbnail?" dialog before assuming the page
+#: deleted the custom image without asking.
+_DELETE_CONFIRM_PROBE_S = 5.0
 
 
 class _SelectorNotFound(Exception):
@@ -416,11 +419,27 @@ class EpisodeWizard:
                 )
             await self._remove_consent_overlays()
             await delete_button.click(timeout=self._step_timeout_s * 1000)
+            await self._confirm_thumbnail_delete()
             upload_input = await first_attached(
                 self._page, selectors.THUMBNAIL_INPUT, self._step_timeout_s
             )
         await upload_input.set_input_files(str(path))
         await self._wait_for_thumbnail(path)
+
+    async def _confirm_thumbnail_delete(self) -> None:
+        """Accept the "Delete thumbnail?" dialog; without it the upload tile never returns.
+
+        Spotify added the confirmation by December 2026. Older pages deleted the
+        custom image as soon as its remove button was clicked, so a missing dialog
+        is not an error: the next step just waits for the upload tile.
+        """
+        try:
+            confirm = await first_visible(
+                self._page, selectors.THUMBNAIL_DELETE_CONFIRM, _DELETE_CONFIRM_PROBE_S
+            )
+        except _SelectorNotFound:
+            return
+        await confirm.click(timeout=self._step_timeout_s * 1000)
 
     async def _wait_for_thumbnail(self, path: Path) -> None:
         """Confirm Spotify swapped the upload tile for a decoded custom image."""
@@ -470,15 +489,18 @@ class EpisodeWizard:
     async def _has_publish_now_control(self) -> bool:
         """Return whether the Review step still offers the Now/Schedule radios.
 
-        The probe is deliberately short: when the radios are absent the review step
-        publishes now by default, so the only thing left to verify is that the
-        Publish button is actually there. A miss on that button is a real failure,
+        Wait for the Review step itself first. Spotify mounts it only after the
+        details form and the thumbnail have been saved, which took about 20 s on a
+        live 2026-12-06 run; a short probe straight after Next therefore missed
+        radios that were about to appear, and Publish was clicked with no date
+        selected. Once the Publish button is on screen, a short probe decides
+        whether the legacy radios exist. A miss on the button is a real failure,
         and letting :func:`first_visible` raise keeps the error step-tagged.
         """
+        await first_visible(self._page, selectors.PUBLISH_BUTTON, self._step_timeout_s)
         try:
             await first_attached(self._page, selectors.PUBLISH_NOW_RADIO, _PUBLISH_NOW_PROBE_S)
         except _SelectorNotFound:
-            await first_visible(self._page, selectors.PUBLISH_BUTTON, self._step_timeout_s)
             return False
         return True
 
