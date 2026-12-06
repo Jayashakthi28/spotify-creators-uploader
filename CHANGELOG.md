@@ -6,8 +6,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-06
+
 ### Fixed
 
+- The publish-date choice is optional. Spotify's December 2026 wizard dropped the
+  Now/Schedule radios from its Review step, which now has a single `Publish` button
+  and publishes immediately; the uploader used to fail the `next` step waiting for a
+  radio that no longer exists. It now probes briefly, selects "Now" only when the
+  radios are present (editor-style pages and older UI), and otherwise reports
+  "wizard publishes now by default" and goes straight to Publish.
 - `prepare` no longer starts the video late. Without an MP4 edit list, libx264's
   B-frame delay put the first frame at 0.083 s, outside Spotify's 50 ms rule; the
   container now uses `+negative_cts_offsets`.

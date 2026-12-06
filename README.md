@@ -233,6 +233,10 @@ Things the live site taught us (all encoded in `selectors.py` and tested):
 - The episode id is in the wizard URL as soon as the file is chosen, so an id in the URL does
   **not** prove a publish happened; success means the page left the wizard.
 - A cookie overlay (`#onetrust-consent-sdk`) intercepts clicks and is removed first.
+- Since December 2026 the wizard's Review step **publishes now by default**: the
+  Now/Schedule radios are gone and the step has only a `Publish` button. The
+  publish-date choice is therefore optional; when an older page or the episode
+  editor still shows the radios, the tool selects **Now** first.
 - Explicit content is a switch (`input[name=podcastEpisodeIsExplicit]`).
 - **Every upload creates a draft** on the Spotify side, including `--dry-run` and any run that fails
   after the upload. Delete leftover drafts in the Episodes list.

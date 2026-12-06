@@ -83,6 +83,7 @@ async def test_happy_path_publishes_immediately(page_factory, video_file: Path) 
     assert types.count("wizard_opened") == 1
     assert "file_set" in types
     assert types.index("publish_now_selected") < types.index("published")
+    assert types.count("publish_clicked") == 1
     file_set = next(event for event in fake.events if event["type"] == "file_set")
     assert result.episode_id == file_set["episode_id"]
 
@@ -103,6 +104,52 @@ async def test_dry_run_stops_before_publish(page_factory, video_file: Path) -> N
     types = [event["type"] for event in fake.events]
     assert "publish_now_selected" in types
     assert "published" not in types
+
+
+async def test_new_review_step_without_a_publish_date_choice_publishes_once(
+    page_factory, video_file: Path
+) -> None:
+    """December 2026: the wizard publishes now by default, so the radios are optional."""
+    page, fake = await page_factory(FakeBehavior(publish_date_step=False))
+    details: list[str] = []
+    result = await _run(
+        page,
+        _request(video_file),
+        on_progress=lambda _fraction, detail: details.append(detail),
+    )
+
+    assert result.episode_id is not None
+    types = [event["type"] for event in fake.events]
+    assert "publish_now_selected" not in types
+    assert "wizard publishes now by default" in details
+    assert types.count("publish_clicked") == 1
+    assert len(_published_events(fake)) == 1
+
+
+async def test_review_step_with_neither_radio_nor_publish_fails_the_next_step(
+    page_factory, video_file: Path
+) -> None:
+    page, fake = await page_factory(
+        FakeBehavior(publish_date_step=False, show_publish_button=False)
+    )
+    with pytest.raises(UploadError) as info:
+        await _run(page, _request(video_file), step_timeout_s=1.0)
+
+    assert info.value.step == "next"
+    assert "Publish" in str(info.value)
+    assert _published_events(fake) == []
+
+
+async def test_new_review_step_dry_run_never_clicks_publish(
+    page_factory, video_file: Path
+) -> None:
+    page, fake = await page_factory(FakeBehavior(publish_date_step=False))
+    result = await _run(page, _request(video_file), publish=False)
+
+    assert result == WizardResult(episode_id=None, url=None, processing=False)
+    types = [event["type"] for event in fake.events]
+    assert "publish_now_selected" not in types
+    assert "publish_clicked" not in types
 
 
 async def test_expired_session_raises_auth_expired(page_factory, video_file: Path) -> None:

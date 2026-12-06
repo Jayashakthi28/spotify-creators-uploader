@@ -30,6 +30,10 @@ logger = logging.getLogger(__name__)
 _POLL_INTERVAL_S = 0.15
 #: Give the in-page wait a little longer than the Python deadline; Python cancels first.
 _WAIT_MARGIN_MS = 500
+#: How long to look for the legacy Now/Schedule radios before assuming the review
+#: step has none. Spotify removed them from the wizard in December 2026; the new
+#: review step publishes now by default and only offers a Publish button.
+_PUBLISH_NOW_PROBE_S = 5.0
 
 
 class _SelectorNotFound(Exception):
@@ -209,12 +213,18 @@ class EpisodeWizard:
                 self._page, selectors.NEXT_BUTTON, self._step_timeout_s
             )
             await next_button.click()
-            await first_attached(self._page, selectors.PUBLISH_NOW_RADIO, self._step_timeout_s)
+            publish_now_available = await self._has_publish_now_control()
         self._progress(0.80, "details accepted")
 
-        async with self._step("publish-now"):
-            await self._select_publish_now()
-        self._progress(0.86, "publish now selected")
+        if publish_now_available:
+            async with self._step("publish-now"):
+                await self._select_publish_now()
+            self._progress(0.86, "publish now selected")
+        else:
+            # The December 2026 review step has no publish-date choice: its Publish
+            # button always publishes immediately. There is nothing left to select,
+            # but _has_publish_now_control() has already confirmed Publish is there.
+            self._progress(0.86, "wizard publishes now by default")
 
         if not publish:
             self._progress(1.0, "dry run complete; publish button not clicked")
@@ -457,6 +467,21 @@ class EpisodeWizard:
                 )
             await asyncio.sleep(_POLL_INTERVAL_S)
 
+    async def _has_publish_now_control(self) -> bool:
+        """Return whether the Review step still offers the Now/Schedule radios.
+
+        The probe is deliberately short: when the radios are absent the review step
+        publishes now by default, so the only thing left to verify is that the
+        Publish button is actually there. A miss on that button is a real failure,
+        and letting :func:`first_visible` raise keeps the error step-tagged.
+        """
+        try:
+            await first_attached(self._page, selectors.PUBLISH_NOW_RADIO, _PUBLISH_NOW_PROBE_S)
+        except _SelectorNotFound:
+            await first_visible(self._page, selectors.PUBLISH_BUTTON, self._step_timeout_s)
+            return False
+        return True
+
     async def _select_publish_now(self) -> None:
         if await self._publish_now_checked() is True:
             return
@@ -487,6 +512,12 @@ class EpisodeWizard:
         return value if isinstance(value, bool) else None
 
     async def _click_publish(self) -> None:
+        """Click the review button after "Now" is selected.
+
+        The episode editor's ``/details`` page swaps its primary button for
+        "Schedule" when the schedule choice is active; the wizard always selects
+        "Now" first, so ``PUBLISH_BUTTON`` is the button that is offered.
+        """
         button = await first_visible(self._page, selectors.PUBLISH_BUTTON, self._step_timeout_s)
         await button.click()
 

@@ -88,6 +88,7 @@ THUMBNAIL_DELETE = ("#thumbnail-list button[aria-label='Delete']",)
 THUMBNAIL_SELECTED_IMAGE = ("#thumbnail-list [role=radio][aria-checked='true'] img",)
 NEXT_BUTTON = ("role=button[name=/^next$/i]", "button:has-text('Next')")
 #: The label comes first: the radio input itself is visually hidden and flaky to click.
+#: Optional since Spotify's December 2026 wizard, which publishes now by default.
 PUBLISH_NOW_RADIO = ("label[for='publish-date-now']", "#publish-date-now")
 PUBLISH_BUTTON = ("role=button[name=/^publish$/i]", "button:has-text('Publish')")
 #: A switch, not a pair of yes/no labels; checked means "explicit".

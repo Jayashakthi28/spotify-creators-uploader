@@ -5,9 +5,9 @@ HTML/vanilla JS on the real Spotify URLs and talks to the test through
 ``context.route``. It mirrors what was observed on the live site on 2026-11-06:
 the details form appears while the video is still uploading, "Preview ready!"
 arrives later, the wizard URL gains the episode id as soon as the file is chosen,
-the explicit setting is a switch, the review step offers Now/Schedule, and a
-cookie overlay intercepts pointer events. When the real UI changes, correct this
-fixture with the selectors.
+the explicit setting is a switch, the review step offers Now/Schedule (optionally the
+new no-radio step), and a cookie overlay intercepts pointer events. When the real UI
+changes, correct this fixture with the selectors.
 """
 
 from __future__ import annotations
@@ -54,6 +54,12 @@ class FakeBehavior:
     thumbnail_ui: bool = True
     #: Start with a finished custom thumbnail (the state of a resumed draft).
     thumbnail_existing: bool = False
+    #: False renders the December 2026 Review step: no Now/Schedule radios, and the
+    #: Publish button publishes immediately.
+    publish_date_step: bool = True
+    #: False renders the Review step without its Publish button (and without radios
+    #: when combined with ``publish_date_step=False``).
+    show_publish_button: bool = True
 
 
 @dataclass(slots=True)
@@ -181,6 +187,7 @@ def _wizard_page(fake: FakeSpotify, show_id: str, resumed_episode: str | None) -
             "resumedEpisode": resumed_episode,
             "consentOverlay": behavior.consent_overlay,
             "thumbnailFails": behavior.thumbnail_fails,
+            "publishDateStep": behavior.publish_date_step,
         }
     )
     return (
@@ -204,7 +211,7 @@ def _wizard_page(fake: FakeSpotify, show_id: str, resumed_episode: str | None) -
         f"{_thumbnail_section(behavior)}"
         "<button id='next' type='submit'>Next</button>"
         "</div>"
-        f"{_REVIEW_STEP}"
+        f"{_review_step(behavior)}"
         f"<script>const CONFIG = {config};{_WIZARD_JS}</script>"
         "</body></html>"
     )
@@ -272,18 +279,39 @@ _EXPLICIT_TOGGLE = """
 </div>
 """
 
-_REVIEW_STEP = """
-<div id='review' style='display: none'>
-  <h2>Review and publish</h2>
-  <input id='publish-date-now' type='radio' name='wizardPublishDateSelection'
-         style='position: absolute; opacity: 0; width: 1px; height: 1px;'>
-  <label for='publish-date-now'>Now</label>
-  <input id='publish-date-schedule' type='radio' name='wizardPublishDateSelection'
-         style='position: absolute; opacity: 0; width: 1px; height: 1px;'>
-  <label for='publish-date-schedule'>Schedule</label>
-  <button id='publish' type='submit' disabled>Publish</button>
-</div>
-"""
+
+def _review_step(behavior: FakeBehavior) -> str:
+    """Render the Review step, old or new, with or without its Publish button.
+
+    The December 2026 wizard dropped the Now/Schedule radios: the step now has a
+    single enabled Publish button and publishes immediately. The old variant stays
+    because the tool still supports editor-style pages with the radios.
+    """
+    button = (
+        "<button id='publish' type='submit'"
+        f"{' disabled' if behavior.publish_date_step else ''}>Publish</button>"
+        if behavior.show_publish_button
+        else ""
+    )
+    if not behavior.publish_date_step:
+        return (
+            "<div id='review' style='display: none'>"
+            "<h2>Review and publish</h2>"
+            f"{button}"
+            "</div>"
+        )
+    return (
+        "<div id='review' style='display: none'>"
+        "<h2>Review and publish</h2>"
+        "<input id='publish-date-now' type='radio' name='wizardPublishDateSelection'"
+        " style='position: absolute; opacity: 0; width: 1px; height: 1px;'>"
+        "<label for='publish-date-now'>Now</label>"
+        "<input id='publish-date-schedule' type='radio' name='wizardPublishDateSelection'"
+        " style='position: absolute; opacity: 0; width: 1px; height: 1px;'>"
+        "<label for='publish-date-schedule'>Schedule</label>"
+        f"{button}"
+        "</div>"
+    )
 
 _UPLOAD_TILE = (
     "<button role='button' type='button'>"
@@ -542,10 +570,12 @@ if (explicitToggle) {
 
 const publishNow = document.getElementById("publish-date-now");
 const publishButton = document.getElementById("publish");
-publishNow.addEventListener("change", function () {
-  publishButton.disabled = !publishNow.checked;
-  if (publishNow.checked) report({type: "publish_now_selected"});
-});
+if (publishNow) {
+  publishNow.addEventListener("change", function () {
+    publishButton.disabled = !publishNow.checked;
+    if (publishNow.checked) report({type: "publish_now_selected"});
+  });
+}
 
 nextButton.addEventListener("click", function () {
   report({type: "next_clicked", preview_ready: statusBox.textContent === "Preview ready!"});
@@ -553,7 +583,8 @@ nextButton.addEventListener("click", function () {
   review.style.display = "block";
 });
 
-publishButton.addEventListener("click", async function () {
+if (publishButton) publishButton.addEventListener("click", async function () {
+  report({type: "publish_clicked"});
   if (CONFIG.setupRequired) {
     const dialog = document.createElement("div");
     dialog.setAttribute("role", "dialog");
